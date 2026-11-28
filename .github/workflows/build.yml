@@ -1,0 +1,38 @@
+name: Build Signed Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-signed-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Assemble Release APK
+        run: gradle :app:assembleRelease --no-daemon
+      - name: Generate Upload Keystore, 16KB Zipalign & Sign (V1+V2+V3)
+        run: |
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          keytool -genkeypair -v -keystore release-upload.jks -alias release_key -keyalg RSA -keysize 2048 -validity 10000 -storepass JarvisBuild2026 -keypass JarvisBuild2026 -dname "CN=text to video with audio, OU=Lab, O=Jarvis, L=India, C=IN"
+          "$BUILD_TOOLS/zipalign" -f -P 16 4 "$UNSIGNED_APK" aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks release-upload.jks --ks-key-alias release_key --ks-pass pass:JarvisBuild2026 --key-pass pass:JarvisBuild2026 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "text_to_video_with_audio-signed-release.apk" aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose "text_to_video_with_audio-signed-release.apk"
+      - name: Publish Signed APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          gh release create "$TAG" "text_to_video_with_audio-signed-release.apk" --title "text to video with audio $TAG" --notes "Signed 16KB-aligned Release APK built automatically via GitHub Actions (.github/workflows/build.yml)."
